@@ -1,0 +1,6 @@
+interface:
+  display_name: "Initialize Knowledge Project"
+  short_description: "Pull the bootstrap and update project knowledge tools"
+  default_prompt: "Use $init-knowledge-project in the current project."
+policy:
+  allow_implicit_invocation: false

@@ -1,0 +1,4 @@
+interface:
+  display_name: "Maintain Project Knowledge"
+  short_description: "Capture decisions and review source changes as work happens"
+  default_prompt: "Use $maintain-project-knowledge to keep the project notes current while we work."

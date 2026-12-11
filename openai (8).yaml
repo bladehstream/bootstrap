@@ -1,0 +1,6 @@
+interface:
+  display_name: "Research Project Question"
+  short_description: "Record a cited finding and check its sources for drift"
+  default_prompt: "Use $research-project-question to investigate this question and record the evidence."
+policy:
+  allow_implicit_invocation: false

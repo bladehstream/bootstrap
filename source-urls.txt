@@ -1,0 +1,2 @@
+# One exact HTTPS URL per line for live checks with --online.
+# Use the final URL after redirects. List only source documents approved for retrieval.

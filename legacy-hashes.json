@@ -1,0 +1,45 @@
+{
+  ".agents/skills/end-project-session/SKILL.md": [
+    "47e7b8e448b08d27a5f7f16fbb53d8021a875c839843baf621e4fbc4b14c272e"
+  ],
+  ".agents/skills/end-project-session/agents/openai.yaml": [
+    "156437b91f082737c5a481cd8723f4081c34d08e2851a2ff85d92f4a8c092006"
+  ],
+  ".agents/skills/init-knowledge-project/SKILL.md": [
+    "2886b9e08e9958c56726a03f69c07fa5539b0f4129860acb1fc66f7ad277f398"
+  ],
+  ".agents/skills/init-knowledge-project/scripts/sync.py": [
+    "c7ad000a81745993e8db2c8289a0163ff11ded4b9f7a2cef7fa6d792659b1184"
+  ],
+  ".agents/skills/maintain-project-knowledge/SKILL.md": [
+    "058bcf0982c81c35f04d5444b6a9361dea3f85b5176416965d7e5d7e4f6eab34",
+    "907a14162b6963367c2e79fc274972d99e1068344cdb8c53379a22cf4e8177fd"
+  ],
+  ".agents/skills/maintain-project-knowledge/agents/openai.yaml": [
+    "42aa4fe68a2109b9e2854468437d0c4bf63287679e2ecf6f20422add2bb08b02"
+  ],
+  "README.md": [
+    "728566a46b3c58640e384aabc379d5b019c1d74308da3002a54f45ff878f8ce2",
+    "f205ed7c54d60000eab63bb9f79690638404f25c4ee61cb3ff2c78d61d30279c",
+    "3036eda503d32811d248f12a44fb39e7588d5be066b5cf73a3efa5c9e9029957"
+  ],
+  "requirements.txt": [
+    "b5573e23e7a6a3f0fc13f21e077441aae739572fb598777d544db94a1402ff67"
+  ],
+  "templates/note.md": [
+    "0c734ae8a85de63e10b648752a2383976d7147404b930b3ccad105bd16850e5e"
+  ],
+  "tests/test_source_drift.py": [
+    "e4e926554a47cf11719533582660a80270229e9b4b852f0a5375ceaccc79a06a"
+  ],
+  "tools/okf/LICENSE.md": [
+    "8c6db340475136df3c1201d458fa5755698eace76e510471ecc9d857d6083dac"
+  ],
+  "tools/okf/validate.py": [
+    "7f92df7d6a2118a5b7e5c388aa97de48f6ad31b942abc9e2fc7d344830661f49"
+  ],
+  "tools/source_drift.py": [
+    "0519232dad59167ea8f772d9437b65222279a192f1cdd2369edeeabd1c8a6454",
+    "6f6245bba23d3ef28acad1e7c3965a6a73f7474d21aa3dbce1f19dee931de8d0"
+  ]
+}
