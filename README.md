@@ -20,18 +20,18 @@ To enable both optional packs, use `py -3 bootstrap.py ..\my-project --with retr
 
 With `init-knowledge-project` already installed, open the target folder and invoke `$init-knowledge-project` in Codex or select `@init-knowledge-project` in ChatGPT. The initializer clones this repository into a dedicated user cache on first use. On later invocations it runs `git pull --ff-only origin main` in that cache and applies the resulting revision to the target. The target may be empty, a plain folder or an existing repository with its own remote.
 
-After publication, you can bootstrap from GitHub without a personal skill. Run these commands from the directory where you keep projects. Replace `my-project` with the target folder.
+You can also bootstrap from GitHub without a personal skill. Run these commands from the directory where you keep projects. Replace `my-project` with the target folder.
 
 ```sh
-git clone https://github.com/bladehstream/icm-okf-bootstrap.git
-python icm-okf-bootstrap/bootstrap.py my-project
+git clone https://github.com/bladehstream/bootstrap.git
+python bootstrap/bootstrap.py my-project
 ```
 
 The target now contains the four core skills in `.agents/skills/`. Run the init skill again to refresh the bootstrap, or update a manual checkout:
 
 ```sh
-git -C icm-okf-bootstrap pull --ff-only origin main
-python icm-okf-bootstrap/bootstrap.py my-project
+git -C bootstrap pull --ff-only origin main
+python bootstrap/bootstrap.py my-project
 ```
 
 Git is required for the GitHub workflow. Install PyYAML into the Python environment used for the checks. From the memory workspace printed by the installer, run
@@ -139,4 +139,4 @@ The bundled [OKF validator](tools/okf/validate.py) is from [upstream at dfef2d1]
 
 ## Publish your copy
 
-Create the public GitHub repository `bladehstream/icm-okf-bootstrap` with `main` as the default branch. Upload the extracted contents at the repository root, including `.agents/`, `.icm-workspace`, `.gitattributes` and `.gitignore`. A Git client can stage these files together with `git add --all`. GitHub should show `bootstrap.py`, `AGENTS.md` and `.agents/` at the top level. If publishing under a different account or name, change the repository URL in the init skill’s `scripts/sync.py`, the Git refresh test and this guide before uploading.
+If you publish a fork under a different repository name, update the repository URL in the initializer's `scripts/sync.py`, the Git refresh test and this guide. Preserve the project tree when publishing. Commit `.agents/`, `.icm-workspace`, `.gitattributes` and `.gitignore` at the repository root.

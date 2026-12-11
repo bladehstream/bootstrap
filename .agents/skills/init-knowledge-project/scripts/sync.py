@@ -8,7 +8,7 @@ import sys
 import tempfile
 
 
-UPSTREAM = "https://github.com/bladehstream/icm-okf-bootstrap.git"
+UPSTREAM = "https://github.com/bladehstream/bootstrap.git"
 BRANCH = "main"
 
 

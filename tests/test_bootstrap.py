@@ -8,7 +8,7 @@ import tempfile
 import unittest
 
 SOURCE = Path(__file__).resolve().parents[1]
-URL = "https://github.com/bladehstream/icm-okf-bootstrap.git"
+URL = "https://github.com/bladehstream/bootstrap.git"
 
 
 class BootstrapGitTest(unittest.TestCase):
