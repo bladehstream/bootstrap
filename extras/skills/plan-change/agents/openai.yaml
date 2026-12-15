@@ -1,0 +1,6 @@
+interface:
+  display_name: "Plan Change"
+  short_description: "Use the plan-change workflow for this project"
+  default_prompt: "Use $plan-change in this project."
+policy:
+  allow_implicit_invocation: false

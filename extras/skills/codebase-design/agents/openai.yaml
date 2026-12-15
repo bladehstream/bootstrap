@@ -1,0 +1,6 @@
+interface:
+  display_name: "Codebase Design"
+  short_description: "Use the codebase-design workflow for this project"
+  default_prompt: "Use $codebase-design in this project."
+policy:
+  allow_implicit_invocation: false

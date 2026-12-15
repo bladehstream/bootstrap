@@ -1,0 +1,6 @@
+interface:
+  display_name: "Diagnosing Bugs"
+  short_description: "Use the diagnosing-bugs workflow for this project"
+  default_prompt: "Use $diagnosing-bugs in this project."
+policy:
+  allow_implicit_invocation: false

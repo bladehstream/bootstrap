@@ -12,10 +12,15 @@ import tempfile
 SOURCE = Path(__file__).resolve().parent
 SKILLS = ("init-knowledge-project", "maintain-project-knowledge", "research-project-question", "end-project-session")
 PACKS = {
+    "engineering": ("plan-change", "tdd", "codebase-design", "diagnosing-bugs"),
+    "assurance": ("independent-review",),
     "retro": ("retro", "writing-for-agents"),
     "design": ("grill-with-docs", "grilling", "domain-modeling"),
 }
 COMPANIONS = {
+    "tdd": ("tests.md", "mocking.md"),
+    "codebase-design": ("DEEPENING.md", "DESIGN-IT-TWICE.md"),
+    "independent-review": ("scripts/review.py", "scripts/check_suite.py", "GUIDE.md"),
     "writing-for-agents": ("SKILL-MECHANICS.md",),
     "domain-modeling": ("ADR-FORMAT.md", "GLOSSARY-FORMAT.md"),
 }
@@ -212,7 +217,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("project", type=Path, help="target project directory")
     parser.add_argument("--with", dest="packs", action="append", choices=PACKS, default=[],
-                        help="include an optional skill pack (repeat for both)")
+                        help="include an optional skill pack (repeat to combine)")
     args = parser.parse_args()
     root = args.project.expanduser().resolve()
     root.mkdir(parents=True, exist_ok=True)

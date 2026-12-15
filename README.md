@@ -1,6 +1,22 @@
+# ICM + OKF with independent review · Sandbox pilot
+
+
+[Run the local Claude and Codex cross-review trial](pilot/LOCAL-TRIAL.md) from this branch.
+Based on bladehstream/bootstrap at 1c63243. This standalone snapshot includes two additional optional packs. Run from this extracted folder using Python 3.11+.
+
+```sh
+python -m pip install -r requirements.txt ai-sdlc-harness==1.2.0
+python extras/skills/independent-review/scripts/check_suite.py
+python bootstrap.py ../my-project --with engineering --with assurance --with design --with retro
+```
+
+Use a virtual environment. Test on a disposable project first. The original upstream sync command cannot fetch these pilot changes until they are integrated upstream. Refresh using this local bootstrap.py. The project-local skills install under .agents/skills. For Claude use the explicit brief or CLI path in the [review guide](extras/skills/independent-review/GUIDE.md). Existing delegation skills stay installed separately.
+
+The engineering pack adds plan-change, tdd, codebase-design and diagnosing-bugs. Assurance adds independent-review. Read the guide before executing checks or sending any source. The pilot does not automatically install agents or modify global configuration.
+
 # ICM + OKF project bootstrap
 
-Start a project with durable decisions, source-backed notes and a handover that another agent can use. The bootstrap includes four core agent skills, two optional skill packs, a source-change checker and the upstream OKF v0.3 validator.
+Start a project with durable decisions, source-backed notes and a handover that another agent can use. The bootstrap includes four core agent skills, four optional skill packs, a source-change checker and the upstream OKF v0.3 validator.
 
 ICM gives the next agent a starting point. `AGENTS.md` routes it to the index, and `work/current.md` holds the next action. Use OKF for claims worth carrying forward, such as a decision, its rationale and the evidence that would change it. Link the handover to the owning note so the next session has one place to correct the claim.
 
@@ -14,7 +30,7 @@ Extract the ZIP into its own folder. Open PowerShell there. This installs the fo
 py -3 bootstrap.py ..\my-project
 ```
 
-To enable both optional packs, use `py -3 bootstrap.py ..\my-project --with retro --with design`. You can run this later against the same project. The ZIP installer works before the repository is published. Use Python 3.10+ and install the dependencies below for the evidence checks.
+To enable the original two optional packs, use `py -3 bootstrap.py ..\my-project --with retro --with design`. You can run this later against the same project. The ZIP installer works before the repository is published. Use Python 3.10+ and install the dependencies below for the evidence checks.
 
 ### Start or refresh from GitHub
 
@@ -63,6 +79,8 @@ For example, invoke `$research-project-question` with “Which import formats ha
 
 | Installer option | Entry point | Included support |
 |---|---|---|
+| `--with engineering` | Plan changes and implement vertical slices. | tdd, codebase-design and diagnosing-bugs |
+| `--with assurance` | Review committed changes. | independent-review and controller scripts |
 | `--with retro` | `$retro` reviews a session for improvements to instructions or checks. | `writing-for-agents` and its skill-writing reference |
 | `--with design` | `$grill-with-docs` works through a design with you and records agreed decisions. | `grilling` and `domain-modeling`, with terminology and decision formats adapted to this workspace |
 
@@ -121,7 +139,7 @@ The checker detects direct source changes. It does not establish semantic correc
 
 ## Test the checker
 
-Run `python tests/test_source_drift.py` from the memory workspace. The extracted bootstrap also includes Git refresh tests. From its root, run `python -m unittest discover -s tests -v`. The regression tests create temporary projects and leave your project notes untouched.
+Run `python tests/test_source_drift.py` from the memory workspace. The extracted bootstrap also includes Git refresh tests. From its root, run `python extras/skills/independent-review/scripts/check_suite.py`. The regression tests create temporary projects and leave your project notes untouched.
 
 ## Receipts and recovery
 

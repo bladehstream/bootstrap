@@ -57,8 +57,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("project", type=Path, help="project to initialize or refresh")
     parser.add_argument("--offline", action="store_true", help="use the last fetched checkout")
-    parser.add_argument("--with", dest="packs", action="append", choices=("retro", "design"), default=[],
-                        help="include an optional skill pack (repeat for both)")
+    parser.add_argument("--with", dest="packs", action="append", choices=("retro", "design", "engineering", "assurance"), default=[],
+                        help="include an optional skill pack (repeat to combine)")
     parser.add_argument("--cache", type=Path, default=cache_location(), help="dedicated upstream checkout")
     args = parser.parse_args()
     target = args.project.expanduser().resolve()
