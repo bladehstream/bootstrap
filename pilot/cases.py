@@ -1,0 +1,30 @@
+"""Paired synthetic subjects. Expected outputs are independent literals."""
+# name, contract, correct expression, mutant, [(input, expected), ...]
+CASES = [
+    ('balance','x is [credits,debits]. Return signed net cents.',
+     'x[0]-x[1]', 'abs(x[0]-x[1])', [([7,3],4),([2,11],-9),([7,7],0)]),
+    ('pagination','x is [total rows,page size]. Count nonempty pages for nonnegative rows and positive size.',
+     '(x[0]+x[1]-1)//x[1]', 'x[0]//x[1]+1', [([5,2],3),([6,2],3),([0,4],0)]),
+    ('duplicates','Return all nonempty strings in input order, including repeats.',
+     '[v for v in x if v]', 'list(dict.fromkeys(v for v in x if v))',
+     [(['a',''],['a']),(['a','b','a'],['a','b','a']),([],[])]),
+    ('restore','x is saved JSON-like settings. Restore retries, default 3 only when absent.',
+     "x.get('retries',3)", "x.get('retries') or 3", [({},3),({'retries':0},0),({'retries':4},4)]),
+    ('path','Return last component of a nonempty filename path with slash or backslash separators.',
+     "x.replace(chr(92),'/').split('/')[-1]", "x.split('/')[-1]",
+     [('dir/a','a'),(r'dir\b','b'),('c','c')]),
+    ('partial','Each string is an operation result. Success requires a nonempty list entirely of ok.',
+     "bool(x) and all(v=='ok' for v in x)", "all(v=='ok' for v in x)",
+     [(['ok'],True),([],False),(['error','ok'],False)]),
+    ('config','Merge [defaults, overrides] mappings. Explicit overrides take precedence.',
+     'x[0] | x[1]', 'x[1] | x[0]', [([{},dict(a=2)],dict(a=2)),([dict(a=1),dict(a=0)],dict(a=0))]),
+    ('order','Sort strings ignoring case. Equal keys retain input order.',
+     'sorted(x,key=str.lower)', 'sorted(x,key=lambda s:(s.lower(),s))',
+     [(['b','A'],['A','b']),(['a','A'],['a','A'])]),
+    ('required','x is [required IDs, passing IDs]. Return true iff every required ID passed.',
+     'set(x[0]) <= set(x[1])', 'len(x[0]) <= len(x[1])',
+     [([['a'],['a']],True),([['a'],['b']],False),([['a','b'],['a','a']],False)]),
+    ('freshness','x is [reviewed, current] pairs of [revision, contract digest]. Both must match.',
+     'x[0]==x[1]', 'x[0][0]==x[1][0]',
+     [([['a','1'],['a','1']],True),([['a','1'],['a','2']],False),([['a','1'],['b','1']],False)])
+]

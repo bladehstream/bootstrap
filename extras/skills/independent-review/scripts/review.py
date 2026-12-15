@@ -95,7 +95,8 @@ For each axis state a specific observation. Use changes_requested for defects or
 for inadequate information. A clean result is allowed. Do not claim execution. Use this format:
 {{"review_id":"{folder.name}","verdict":"no_findings","spec":"...","engineering":"...",
 "adversarial":"...","evidence":"...","findings":[]}}
-Each finding is a nonempty string including axis, file and reproducible concern.
+Each finding is an object with severity (info, warning or blocker), message (axis and counterexample),
+path (exact patch path or null), line (positive new line or null) and confidence (high, medium or low).
 INPUTS
 {json.dumps(inputs, ensure_ascii=False)}
 PATCH
@@ -144,15 +145,65 @@ def checked(task, state):
     return folder, receipt
 
 
-def dispatch(provider, content, timeout):
+def decode_reply(raw):
+    text = raw.strip()
+    if text.startswith('```'):
+        match = re.fullmatch(r'```(?:json)?\s*(\{.*\})\s*```', text, re.S | re.I)
+        require(match, 'Expected a single fenced JSON object')
+        text = match[1]
+    return parse(text)
+
+
+def dispatch(provider, content, timeout, metadata=None):
+    """Reduce inherited context. Local credentials and managed policy still apply."""
+    meta = metadata if metadata is not None else {}
+    meta.update(provider=provider, model=None, session=None, usage=None, isolation='requested')
+    started = time.monotonic()
     with tempfile.TemporaryDirectory() as td:
         if provider == 'claude':
-            return run('claude', '-p', '--tools', '', '--strict-mcp-config', '--no-session-persistence',
-                       '--output-format', 'text', cwd=td, data=content, timeout=timeout)
-        out = Path(td)/'answer.txt'
-        run('codex','exec','--ephemeral','--skip-git-repo-check','--sandbox','read-only',
-            '-o',str(out),'-',cwd=td,data=content,timeout=timeout)
-        return out.read_text(encoding='utf8')
+            args = ['claude','-p','--safe-mode','--system-prompt','Independent reviewer. No tools.',
+                    '--tools','','--strict-mcp-config','--no-session-persistence','--output-format','json']
+        else:
+            require(provider == 'codex', 'Unsupported reviewer')
+            out = Path(td)/'answer.txt'
+            args = ['codex','exec','--ignore-user-config','--ephemeral','--skip-git-repo-check',
+                    '--sandbox','read-only','--disable','hooks','--disable','memories',
+                    '--disable','shell_tool','--disable','plugins','-c','project_doc_max_bytes=0',
+                    '--json','-o',str(out),'-']
+        meta['flags'] = args[1:] if provider == 'claude' else args[1:-3]
+        proc = subprocess.run(args, input=content, cwd=td, capture_output=True, timeout=timeout)
+        meta.update(seconds=round(time.monotonic()-started,3), exit=proc.returncode,
+                    stdout_sha256=digest(proc.stdout), stderr_sha256=digest(proc.stderr))
+        raw = proc.stdout.decode('utf8')
+        require(proc.returncode == 0, f'{provider} exited {proc.returncode}. Check CLI version, login and flags.')
+        if provider == 'claude':
+            env = parse(raw)
+            require(isinstance(env,dict) and not env.get('is_error'), 'Invalid Claude result')
+            models = list(env.get('modelUsage') or {})
+            meta.update(session=env.get('session_id'), usage=env.get('usage'),
+                        model=env.get('model') or (models[0] if len(models)==1 else None),
+                        cost_usd=env.get('total_cost_usd'))
+            answer = env['result']
+        else:
+            for line in raw.splitlines():
+                event = parse(line)
+                kind = event.get('type')
+                require(kind not in ('turn.failed','error'), 'Codex reported failure')
+                if kind == 'thread.started':
+                    meta['session'] = event.get('thread_id')
+                if kind == 'turn.completed':
+                    meta['usage'] = event.get('usage')
+                if event.get('model'):
+                    meta['model'] = event['model']
+                require((event.get('item') or {}).get('type') not in
+                        ('command_execution','mcp_tool_call','file_change','web_search','collab_tool_call'),
+                        'Unexpected reviewer tool use')
+            answer = out.read_text(encoding='utf8')
+        require(isinstance(answer,str) and answer.strip(), 'Empty provider reply')
+        require(not re.search(r'braind reports|\bNO_RECALL\b|BUILDER_ONLY', raw+answer+proc.stderr.decode('utf8','replace'),re.I),
+                'Unexpected memory or private marker')
+        meta['isolation'] = 'flags applied, no known marker observed, separation unverified'
+        return answer
 
 
 def convert(reply, folder, receipt, reviewer):
@@ -161,8 +212,19 @@ def convert(reply, folder, receipt, reviewer):
     verdict = reply['verdict']
     findings = reply['findings']
     require(verdict in ('no_findings','changes_requested','inconclusive'), 'Unknown verdict')
-    require(isinstance(findings,list) and len(findings)<=100 and
-            all(isinstance(s,str) and s.strip() for s in findings), 'Invalid findings')
+    require(isinstance(findings,list) and len(findings)<=100, 'Invalid findings')
+    normalized = []
+    for f in findings:
+        if isinstance(f,str):
+            f = dict(message=f,severity='warning',path=None,line=None)
+        require(isinstance(f,dict) and isinstance(f.get('message'),str) and f['message'].strip()
+                and f.get('severity') in ('info','warning','blocker')
+                and f.get('confidence','medium') in ('high','medium','low'), 'Invalid finding')
+        path, line = f.get('path'), f.get('line')
+        require(path is None or path in read(folder/'snapshot.json')['selected_files'], 'Unscoped path')
+        require(line is None or (path and type(line) is int and line>0), 'Invalid line')
+        normalized.append(dict(message=f['message'],severity=f['severity'],path=path,line=line))
+    meta = read(folder/'provider.json') if (folder/'provider.json').exists() else {}
     require((verdict != 'no_findings' or not findings) and
             (verdict != 'changes_requested' or findings), 'Inconsistent verdict')
     checks = [dict(command=json.dumps(receipt['command']), mode='executed', outcome='passed',
@@ -172,10 +234,10 @@ def convert(reply, folder, receipt, reviewer):
         require(isinstance(value,str) and value.strip() not in ('','...','…'), f'Missing {axis}')
         checks.append(dict(command=axis, mode='reviewed', outcome='unknown', observation=value))
     return dict(schema_version=1, candidate_digest=read(folder/'snapshot.json')['digest'],
-                reviewer=dict(name=reviewer, model=reviewer, session=folder.name, fresh_context='unknown'),
+                reviewer=dict(name=reviewer, model=meta.get('model') or '', session=meta.get('session') or '', fresh_context='unknown'),
                 verdict=verdict, summary=f'Blind review of {receipt["head"]} by {reviewer}',
-                checks=checks, findings=[dict(severity='blocker',message=s,path=None,line=None) for s in findings],
-                limitations=['Reviewer identity and separation are unverified. Session field is the local review ID.',
+                checks=checks, findings=normalized,
+                limitations=['Reviewer identity and separation are unverified. Missing provider metadata stays blank.',
                              'Patch-only assessment. Controller executed the recorded command separately.'])
 
 
@@ -184,9 +246,16 @@ def submit(a):
     if a.send:
         require(a.timeout > 0, "Timeout must be positive")
         require(a.send != receipt['builder'], 'Choose the other reviewer')
-        reply = parse(dispatch(a.send,(folder/'brief.txt').read_bytes(),a.timeout))
+        meta = {}
+        try:
+            reply = decode_reply(dispatch(a.send,(folder/'brief.txt').read_bytes(),a.timeout,meta))
+            convert(reply, folder, receipt, a.send)
+        finally:
+            write(folder/f'attempt-{time.time_ns()}.json',meta)
+        require(checked(a.task,'pending') == (folder,receipt), 'Candidate changed')
+        write(folder/'provider.json',meta)
     else:
-        reply = read(a.reply)
+        reply = decode_reply(a.reply.read_text(encoding='utf8'))
     result = convert(reply, folder, receipt, a.send or 'manual')
     require(checked(a.task,'pending') == (folder,receipt), 'Candidate changed')
     write(folder/'response.json',reply)
@@ -205,7 +274,9 @@ def status(a):
         print(c['command'], c['observation'])
     for f in result['findings']:
         print('Finding',f['message'])
-    require(result['verdict']=='no_findings',result['verdict'])
+    print(json.dumps(dict(execution='completed',verdict=result['verdict'],review_id=folder.name)))
+    if result['verdict'] != 'no_findings':
+        sys.exit(10 if result['verdict']=='changes_requested' else 11)
     print('Ready for human assessment only.', folder)
 
 
@@ -234,4 +305,5 @@ if __name__ == '__main__':
     try:
         main()
     except (OSError,ValueError,KeyError,TypeError,subprocess.SubprocessError) as exc:
-        sys.exit(f'Blocked: {exc}')
+        print(json.dumps(dict(execution='blocked',error=str(exc))), file=sys.stderr)
+        sys.exit(2)

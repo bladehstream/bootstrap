@@ -1,3 +1,7 @@
+# Cross-review v2
+
+Start with [the local benchmark](pilot/BENCHMARK.md). The previous pilot remains at commit 9274da8.
+
 # ICM + OKF with independent review · Sandbox pilot
 
 

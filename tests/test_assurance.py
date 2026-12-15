@@ -145,8 +145,12 @@ class ControllerTest(unittest.TestCase):
             if args[0]=='claude':
                 self.assertEqual(args[args.index('--tools')+1], '')
                 self.assertIn('--no-session-persistence',args)
+                self.assertIn('--safe-mode',args)
+                return subprocess.CompletedProcess(args,0,b'{"result":"{}","session_id":"x"}',b'')
             else:
                 self.assertIn('--ephemeral',args)
+                self.assertIn('--ignore-user-config',args)
+                self.assertIn('hooks',args)
                 self.assertEqual(args[args.index('--sandbox')+1], 'read-only')
                 Path(args[args.index('-o')+1]).write_text('{}')
             return subprocess.CompletedProcess(args,0,b'{}',b'')

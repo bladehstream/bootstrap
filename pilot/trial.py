@@ -69,6 +69,14 @@ def start(builder):
     print(info.read_text(encoding='utf-8'))
 
 
+def completed(folder):
+    result = folder/'result.json'
+    if not result.exists() or read(result)['verdict']=='pending':
+        return False
+    ensure((folder/'response.json').is_file(), 'Completed review missing a response')
+    return True
+
+
 def verify(info):
     data = read(info)
     root = info.parent/'project'
@@ -78,13 +86,17 @@ def verify(info):
     ensure(data['reviewer'] == OTHER[data['builder']], 'Wrong role pairing')
     ensure(not call(root, 'git', 'status', '--porcelain'), 'Scratch project changed')
     folders = sorted((root/TASK/'reviews').iterdir())
-    ensure(len(folders) == 2, 'Need exactly two reviews')
+    attempts = folders
+    folders = [f for f in attempts if completed(f)]
+    ensure(len(folders) == 2 and folders[-1] == attempts[-1],
+           'Need two submitted reviews ending with the latest attempt')
+    print('Unsubmitted attempts', len(attempts)-len(folders))
     heads = []
 
     def states():
         records = json.loads(call(root, 'evidence-harness', 'review', 'status',
                                   '--task', 'balance', '--json'))['records']
-        return {r['review_id']: r['state'] for r in records}
+        return {r['review_id']: r['state'] for r in records if r['review_id'] in {f.name for f in folders}}
 
     expected = {folders[0].name: 'stale', folders[1].name: 'current'}
     ensure(states() == expected, 'Expected stale first and current second')
@@ -97,21 +109,29 @@ def verify(info):
         heads.append(run['head'])
         files = call(root, 'git', 'diff', '--name-only', run['base'], run['head']).splitlines()
         ensure(set(files) == {'balance.py', 'tests/test_balance.py'}, 'Unexpected fixture scope')
-        ensure(len(run['command']) == 2 and run['command'][1] == TOOL.replace('review.py','check_suite.py'),
+        required = ['test_surplus'] if not index else ['test_surplus','test_deficit','test_equal','test_zero','test_varied']
+        expected_ids = {'test_balance.Balance.'+n for n in required}
+        ensure(run['command'][1] == TOOL.replace('review.py','check_suite.py') and
+               '--zero-skips' in run['command'],
                'Unexpected test command')
         log = (folder/'check.log').read_bytes()
+        summary = json.loads(log.splitlines()[-1])
+        ensure(summary['ok'] and not summary['skipped'] and expected_ids <= set(summary['passed']),
+               'Application coverage missing')
         brief = (folder/'brief.txt').read_bytes()
         ensure(hashlib.sha256(log).hexdigest() == run['log'] and
                hashlib.sha256(brief).hexdigest() == run['brief'] and
                b'BUILDER_ONLY' not in brief, 'Log or blind brief invalid')
         ensure(reply['review_id'] == folder.name and result['reviewer']['name'] == data['reviewer']
-               and result['verdict'] == reply['verdict'] == ('changes_requested','no_findings')[index]
-               and bool(reply['findings']) == (index == 0), 'Unexpected reviewer, ID or verdict')
+               and result['verdict'] == reply['verdict']
+               and (index or (reply['verdict']=='changes_requested' and reply['findings'])), 'Unexpected reviewer, ID or verdict')
         print(folder.name, run['head'], reply['verdict'], reply['findings'])
     ensure(heads[0] != heads[1], 'Candidates are identical')
     call(root, 'git', 'merge-base', '--is-ancestor', heads[0], heads[1])
     cmd = (sys.executable, TOOL, 'status', '--task', 'balance')
-    call(root, *cmd)
+    expected_exit = {'changes_requested':10,'inconclusive':11,'no_findings':0}[reply['verdict']]
+    ensure(subprocess.run(cmd,cwd=root,capture_output=True).returncode == expected_exit,
+           'Controller state does not match recorded verdict')
     path = root/TASK/'acceptance.md'
     ensure(path.resolve() == path.absolute() and path.is_file(), 'Unsafe scratch path')
     original = path.read_bytes()
@@ -123,7 +143,9 @@ def verify(info):
         ensure(path.read_bytes() == probe, 'Concurrent edit, inspect acceptance.md manually')
         path.write_bytes(original)
     ensure(states() == expected, 'Restoration did not recover review')
-    call(root, *cmd)
+    expected_exit = {'changes_requested':10,'inconclusive':11,'no_findings':0}[reply['verdict']]
+    ensure(subprocess.run(cmd,cwd=root,capture_output=True).returncode == expected_exit,
+           'Controller state does not match recorded verdict')
     print('Structure verified. Confirm live CLI use and the actual counterexample separately.')
 
 
