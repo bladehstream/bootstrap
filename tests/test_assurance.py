@@ -146,7 +146,7 @@ class ControllerTest(unittest.TestCase):
                 self.assertEqual(args[args.index('--tools')+1], '')
                 self.assertIn('--no-session-persistence',args)
                 self.assertIn('--safe-mode',args)
-                return subprocess.CompletedProcess(args,0,b'{"result":"{}","session_id":"x"}',b'')
+                return subprocess.CompletedProcess(args,0,b'{"structured_output":{},"session_id":"x"}',b'')
             else:
                 self.assertIn('--ephemeral',args)
                 self.assertIn('--ignore-user-config',args)
@@ -156,4 +156,4 @@ class ControllerTest(unittest.TestCase):
             return subprocess.CompletedProcess(args,0,b'{}',b'')
         with patch('subprocess.run',side_effect=fake):
             for name in ('claude','codex'):
-                self.assertEqual(dispatch(name,b'blind brief',10),'{}')
+                self.assertEqual(dispatch(name,b'blind brief',10,schema={"type":"object","properties":{}}),'{}')

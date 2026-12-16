@@ -1,4 +1,4 @@
-# Cross-review v2
+# Cross-review v2.1
 
 Start with [the local benchmark](pilot/BENCHMARK.md). The previous pilot remains at commit 9274da8.
 

@@ -65,13 +65,13 @@ class App(unittest.TestCase):
         self.assertEqual(c['decode_reply']('```json\n{}\n```'),{})
         for marker in ('NO_RECALL','Braind reports','BUILDER_ONLY',''):
             meta={}
-            result=subprocess.CompletedProcess([],0,b'{"result":"{}","session_id":"test","usage":{"input_tokens":44}}',marker.encode())
+            result=subprocess.CompletedProcess([],0,b'{"structured_output":{},"session_id":"test","usage":{"input_tokens":44}}',marker.encode())
             with patch('subprocess.run',return_value=result):
                 if marker:
                     with self.assertRaises(ValueError):
-                        c['dispatch']('claude',b'trial',5,meta)
+                        c['dispatch']('claude',b'trial',5,meta,schema={"type":"object","properties":{}})
                 else:
-                    c['dispatch']('claude',b'trial',5,meta)
+                    c['dispatch']('claude',b'trial',5,meta,schema={"type":"object","properties":{}})
                     self.assertEqual(meta['session'],'test')
                     self.assertEqual(meta['usage']['input_tokens'],44)
 

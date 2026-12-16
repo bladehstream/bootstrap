@@ -154,56 +154,164 @@ def decode_reply(raw):
     return parse(text)
 
 
-def dispatch(provider, content, timeout, metadata=None):
-    """Reduce inherited context. Local credentials and managed policy still apply."""
+def object_schema(**fields):
+    return dict(type='object', properties=fields, required=list(fields), additionalProperties=False)
+
+
+STRING = dict(type='string')
+REVIEW = object_schema(
+    review_id=STRING, verdict=dict(type='string', enum=['no_findings','changes_requested','inconclusive']),
+    **{axis:STRING for axis in AXES},
+    findings=dict(type='array',items=object_schema(
+        message=STRING, severity=dict(type='string',enum=['info','warning','blocker']),
+        confidence=dict(type='string',enum=['low','medium','high']),
+        path=dict(type=['string','null']), line=dict(type=['integer','null']))))
+
+
+def validate_native(value, schema):
+    types = {'string':str,'integer':int,'array':list,'object':dict,'null':type(None)}
+    allowed = schema['type']
+    require(type(value) in [types[t] for t in (allowed if isinstance(allowed,list) else [allowed])],
+            'Wrong native JSON type')
+    if 'enum' in schema:
+        require(value in schema['enum'], 'Unexpected enum value')
+    if isinstance(value,dict):
+        require(set(value)==set(schema['properties']), 'Missing or unexpected native fields')
+        for name,item in value.items():
+            validate_native(item,schema['properties'][name])
+    if isinstance(value,list):
+        for item in value:
+            validate_native(item,schema['items'])
+
+
+def preview(text):
+    # Best effort, never persist full streams. Treat all traces as private.
+    if re.search(r'(?i)braind|NO_RECALL|BUILDER_ONLY|private key|authorization|password|api.?key|bearer|secret|token[":= ]|sk-|gh[pousr]_',text):
+        return '[sensitive content withheld]'
+    return re.sub(r'[A-Za-z0-9_./+=-]{28,}', '[redacted]',text)[:400]
+
+
+def filter_telemetry(meta):
+    keys = ('input_tokens','output_tokens','cache_read_input_tokens','cache_creation_input_tokens',
+            'cached_input_tokens','reasoning_output_tokens','total_tokens')
+    usage = meta.get('usage')
+    clean = {}
+    if isinstance(usage,dict):
+        clean = {k:usage[k] for k in keys if type(usage.get(k)) is int and 0<=usage[k]<10**15}
+    meta['usage']=clean or None
+    cost=meta.get('cost_usd')
+    if type(cost) not in (int,float) or not 0<=cost<10**9:
+        meta['cost_usd']=None
+    for key in ('model','session'):
+        value=meta.get(key)
+        if (not isinstance(value,str) or not re.fullmatch(r'[a-zA-Z0-9._:-]{1,96}',value)
+                or re.search(r'(?i)secret|sk-|password|bearer|gh[pousr]_',value)):
+            meta[key]=None
+
+
+def dispatch(provider, content, timeout, metadata=None, schema=REVIEW, diagnostic=False):
     meta = metadata if metadata is not None else {}
-    meta.update(provider=provider, model=None, session=None, usage=None, isolation='requested')
+    meta.update(provider=provider, model=None, session=None, usage=None, isolation='requested',
+                phase='launch', brief_sha256=digest(content))
     started = time.monotonic()
-    with tempfile.TemporaryDirectory() as td:
-        if provider == 'claude':
-            args = ['claude','-p','--safe-mode','--system-prompt','Independent reviewer. No tools.',
-                    '--tools','','--strict-mcp-config','--no-session-persistence','--output-format','json']
-        else:
-            require(provider == 'codex', 'Unsupported reviewer')
-            out = Path(td)/'answer.txt'
-            args = ['codex','exec','--ignore-user-config','--ephemeral','--skip-git-repo-check',
-                    '--sandbox','read-only','--disable','hooks','--disable','memories',
-                    '--disable','shell_tool','--disable','plugins','-c','project_doc_max_bytes=0',
-                    '--json','-o',str(out),'-']
-        meta['flags'] = args[1:] if provider == 'claude' else args[1:-3]
-        proc = subprocess.run(args, input=content, cwd=td, capture_output=True, timeout=timeout)
-        meta.update(seconds=round(time.monotonic()-started,3), exit=proc.returncode,
-                    stdout_sha256=digest(proc.stdout), stderr_sha256=digest(proc.stderr))
-        raw = proc.stdout.decode('utf8')
-        require(proc.returncode == 0, f'{provider} exited {proc.returncode}. Check CLI version, login and flags.')
-        if provider == 'claude':
-            env = parse(raw)
-            require(isinstance(env,dict) and not env.get('is_error'), 'Invalid Claude result')
-            models = list(env.get('modelUsage') or {})
-            meta.update(session=env.get('session_id'), usage=env.get('usage'),
-                        model=env.get('model') or (models[0] if len(models)==1 else None),
-                        cost_usd=env.get('total_cost_usd'))
-            answer = env['result']
-        else:
-            for line in raw.splitlines():
-                event = parse(line)
-                kind = event.get('type')
-                require(kind not in ('turn.failed','error'), 'Codex reported failure')
-                if kind == 'thread.started':
-                    meta['session'] = event.get('thread_id')
-                if kind == 'turn.completed':
-                    meta['usage'] = event.get('usage')
-                if event.get('model'):
-                    meta['model'] = event['model']
-                require((event.get('item') or {}).get('type') not in
-                        ('command_execution','mcp_tool_call','file_change','web_search','collab_tool_call'),
-                        'Unexpected reviewer tool use')
-            answer = out.read_text(encoding='utf8')
-        require(isinstance(answer,str) and answer.strip(), 'Empty provider reply')
-        require(not re.search(r'braind reports|\bNO_RECALL\b|BUILDER_ONLY', raw+answer+proc.stderr.decode('utf8','replace'),re.I),
-                'Unexpected memory or private marker')
-        meta['isolation'] = 'flags applied, no known marker observed, separation unverified'
-        return answer
+    raw = err = answer = ''
+    try:
+        with tempfile.TemporaryDirectory() as td:
+            if provider == 'claude':
+                args = ['claude','-p','--safe-mode','--system-prompt','Independent reviewer. No external tools.',
+                        '--tools','','--strict-mcp-config','--no-session-persistence','--output-format','json',
+                        '--json-schema',json.dumps(schema)]
+            else:
+                require(provider == 'codex', 'Unsupported reviewer')
+                out = Path(td)/'answer.txt'
+                schema_file = Path(td)/'schema.json'
+                write(schema_file,schema)
+                args = ['codex','exec','--ignore-user-config','--ephemeral','--skip-git-repo-check',
+                        '--sandbox','read-only','--disable','hooks','--disable','memories',
+                        '--disable','shell_tool','--disable','plugins','-c','project_doc_max_bytes=0',
+                        '--json','--output-schema',str(schema_file),'-o',str(out),'-']
+            meta['flags'] = args[1:-1] if provider=='claude' else args[1:-4]
+            meta['schema_sha256'] = digest(json.dumps(schema).encode())
+            proc = subprocess.run(args,input=content,cwd=td,capture_output=True,timeout=timeout)
+            meta.update(exit=proc.returncode,stdout_sha256=digest(proc.stdout),stderr_sha256=digest(proc.stderr))
+            raw,err = (stream.decode('utf8','replace') for stream in (proc.stdout,proc.stderr))
+            meta['phase']='envelope'
+            if provider=='claude':
+                env = parse(raw) if raw.strip() and not proc.returncode else {}
+                if proc.returncode and raw.strip():
+                    try:
+                        env = parse(raw)
+                    except ValueError:
+                        pass
+                require(isinstance(env,dict),'Invalid Claude envelope')
+                models = list(env.get('modelUsage') or {})
+                meta.update(session=env.get('session_id'), usage=env.get('usage'),
+                            model=env.get('model') or (models[0] if len(models)==1 else None),
+                            cost_usd=env.get('total_cost_usd'))
+                answer = json.dumps(env['structured_output']) if 'structured_output' in env else str(env.get('result',''))
+                failed = proc.returncode or env.get('is_error')
+            else:
+                failed = proc.returncode
+                for line in raw.splitlines():
+                    try:
+                        event = parse(line)
+                    except ValueError:
+                        if failed:
+                            continue
+                        raise
+                    require(isinstance(event,dict),'Invalid Codex event')
+                    kind = event.get('type')
+                    failed = failed or kind in ('error','turn.failed')
+                    if kind=='thread.started':
+                        meta['session']=event.get('thread_id')
+                    if kind=='turn.completed':
+                        meta['usage']=event.get('usage')
+                    if event.get('model'):
+                        meta['model']=event['model']
+                    if (event.get('item') or {}).get('type') in (
+                            'command_execution','mcp_tool_call','file_change','web_search','collab_tool_call'):
+                        meta['phase']='isolation'
+                        raise ValueError('Unexpected reviewer tool use')
+                answer=out.read_text(encoding='utf8') if out.is_file() else ''
+            if failed:
+                meta['phase']='authentication' if re.search(r'(?i)unauthorized|not logged in|authentication failed|invalid api key',err+raw) else 'provider'
+                raise ValueError('Provider execution failed')
+            meta['phase']='isolation'
+            require(not re.search(r'braind reports|\bNO_RECALL\b|BUILDER_ONLY',raw+answer+err,re.I),
+                    'Unexpected memory or private marker')
+            meta['isolation']='flags applied, no known marker observed, separation unverified'
+            meta['phase']='schema'
+            if provider=='claude':
+                require('structured_output' in env, 'Claude response missing structured_output')
+            obj=parse(answer)
+            validate_native(obj,schema)
+            meta['validated_sha256']=digest(json.dumps(obj,sort_keys=True,allow_nan=False).encode())
+            meta['phase']='validated'
+            return answer
+    except subprocess.TimeoutExpired as exc:
+        meta.update(phase='timeout',stdout_sha256=digest(exc.stdout or b''),stderr_sha256=digest(exc.stderr or b''))
+        raw=(exc.stdout or b'').decode('utf8','replace')
+        err=(exc.stderr or b'').decode('utf8','replace')
+        for line in (exc.stdout or b'').splitlines():
+            try:
+                event=parse(line)
+            except (ValueError,RecursionError):
+                continue
+            if not isinstance(event,dict):
+                continue
+            if provider=='claude' or event.get('type')=='turn.completed':
+                if isinstance(event.get('usage'),dict):
+                    meta['usage']=event['usage']
+                if provider=='claude':
+                    meta['cost_usd']=event.get('total_cost_usd')
+        raise ValueError('Reviewer timed out') from None
+    except (AttributeError,RecursionError,TypeError) as exc:
+        raise ValueError('Invalid provider envelope') from exc
+    finally:
+        filter_telemetry(meta)
+        meta['seconds']=round(time.monotonic()-started,4)
+        if diagnostic and meta['phase']!='validated':
+            meta['diagnostic']=preview(answer or err or raw)
 
 
 def convert(reply, folder, receipt, reviewer):
