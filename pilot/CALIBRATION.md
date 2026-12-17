@@ -1,3 +1,5 @@
+See [V2.3 Linux comparison](SEPARATION.md) for the separate disposable-profile experiment.
+
 # Cross-review V2.2
 
 Run a two-invocation calibration for each reviewer before comparing models. One controller runs one direction. Keep these runs sequential so filesystem activity is easier to interpret. Existing provider authentication is permitted. Never copy credentials or edit personal settings. Use only a trusted checkout.

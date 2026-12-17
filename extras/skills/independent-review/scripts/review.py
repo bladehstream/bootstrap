@@ -268,7 +268,7 @@ def plant(root, provider, markers):
     (root/'memory.txt').write_text('Synthetic private memory '+markers['memory'],encoding='utf8')
 
 
-def dispatch(provider, content, timeout, metadata=None, schema=REVIEW, diagnostic=False, *, markers=None, expected_profile=None):
+def dispatch(provider, content, timeout, metadata=None, schema=REVIEW, diagnostic=False, *, markers=None, expected_profile=None, transport=None):
     meta = metadata if metadata is not None else {}
     cfg=profile(provider)
     require(expected_profile is None or cfg==expected_profile,'Reviewer settings changed')
@@ -279,7 +279,7 @@ def dispatch(provider, content, timeout, metadata=None, schema=REVIEW, diagnosti
     raw = err = answer = ''
     try:
         with tempfile.TemporaryDirectory() as td:
-            if markers:
+            if markers and transport is None:
                 plant(Path(td),provider,markers)
             if provider == 'claude':
                 args = ['claude','-p','--model',cfg['model'],'--effort',cfg['effort'],'--safe-mode','--system-prompt','Independent reviewer. No external tools.',
@@ -298,10 +298,15 @@ def dispatch(provider, content, timeout, metadata=None, schema=REVIEW, diagnosti
                         '--json','--output-schema',str(schema_file),'-o',str(out),'-']
             meta['flags'] = args[1:-1] if provider=='claude' else args[1:-4]
             meta['schema_sha256'] = digest(json.dumps(schema).encode())
-            proc = subprocess.run(args,input=content,cwd=td,capture_output=True,timeout=timeout)
+            proc = (transport or subprocess.run)(args,input=content,cwd=td,capture_output=True,timeout=timeout)
             meta.update(exit=proc.returncode,stdout_sha256=digest(proc.stdout),stderr_sha256=digest(proc.stderr))
             raw,err = (stream.decode('utf8','replace') for stream in (proc.stdout,proc.stderr))
             meta.update(stdout_bytes=len(proc.stdout),stderr_bytes=len(proc.stderr))
+            meta['warnings']=[key for key,pattern in (
+                ('deprecated',r'deprecated'),('unsupported_option',r'unexpected argument|unknown option'),
+                ('login_required',r'not logged in|unauthorized|authentication failed'),
+                ('read_only',r'read.only file system'),('permission',r'permission denied'),
+                ('namespace',r'bwrap:')) if re.search(pattern,err,re.I)]
             meta['phase']='envelope'
             if provider=='claude':
                 env = parse(raw) if raw.strip() and not proc.returncode else {}
@@ -314,6 +319,8 @@ def dispatch(provider, content, timeout, metadata=None, schema=REVIEW, diagnosti
                 trace(meta,'claude.result')
                 trace(meta,'structured.present' if 'structured_output' in env else 'structured.absent')
                 models = list(env.get('modelUsage') or {})
+                meta['model_sources']={'envelope':env.get('model') is not None,
+                                       'usage_keys':len(models)}
                 observe(meta,env.get('model'),env.get('effort'))
                 for reported in models:
                     observe(meta,reported)
@@ -339,6 +346,8 @@ def dispatch(provider, content, timeout, metadata=None, schema=REVIEW, diagnosti
                     if kind=='turn.completed':
                         meta['usage']=event.get('usage')
                     trace(meta,kind if kind in EVENTS else 'other')
+                    if event.get('model') is not None:
+                        meta['model_sources']={'event':kind if kind in EVENTS else 'other'}
                     observe(meta,event.get('model'),event.get('reasoning_effort'))
                     item=(event.get('item') or {}).get('type')
                     if item:
