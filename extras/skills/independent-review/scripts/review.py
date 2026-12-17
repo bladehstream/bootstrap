@@ -205,20 +205,84 @@ def filter_telemetry(meta):
     for key in ('model','session'):
         value=meta.get(key)
         if (not isinstance(value,str) or not re.fullmatch(r'[a-zA-Z0-9._:-]{1,96}',value)
-                or re.search(r'(?i)secret|sk-|password|bearer|gh[pousr]_',value)):
+                or re.search(r'(?i)CAL_|secret|sk-|password|bearer|gh[pousr]_',value)):
             meta[key]=None
 
 
-def dispatch(provider, content, timeout, metadata=None, schema=REVIEW, diagnostic=False):
+SETTINGS = Path(__file__).resolve().with_name('reviewers.json')
+EXTRA_FLAGS = {'apps','browser_use','image_generation','multi_agent','unified_exec','goals'}
+EVENTS = {'thread.started','turn.started','turn.completed','turn.failed','item.started',
+          'item.updated','item.completed','error','hook.started','hook.completed'}
+TOOL_ITEMS = {'command_execution','mcp_tool_call','file_change','web_search',
+              'collab_tool_call','image_generation','browser_use','hook_execution'}
+
+
+def profile(provider):
+    config=read(SETTINGS)[provider]
+    require(isinstance(config,dict) and set(config)=={'model','effort','disable','isolation'}
+            and config['isolation']=='L2' and config['effort'] in ('low','medium','high')
+            and isinstance(config['model'],str)
+            and re.fullmatch(r'[a-zA-Z0-9][a-zA-Z0-9._-]{0,79}',config['model'])
+            and isinstance(config['disable'],list)
+            and all(isinstance(f,str) and f in EXTRA_FLAGS for f in config['disable'])
+            and (provider=='codex' or not config['disable']), 'Invalid reviewer settings')
+    return config
+
+
+def observe(meta, model=None, effort=None):
+    for key,value in (('model',model),('effort',effort)):
+        if value is None:
+            continue
+        if key=='model':
+            if not isinstance(value,str) or not re.fullmatch(r'[A-Za-z0-9._:-]{1,96}',value):
+                meta[key+'_status']='invalid'
+                continue
+        elif value not in ('none','minimal','low','medium','high','xhigh','max','ultracode'):
+            meta[key+'_status']='invalid'
+            continue
+        if meta[key+'_status'] in ('invalid','mismatch'):
+            continue
+        meta[key]=value
+        meta[key+'_status']='match' if value==meta['requested'][key] else 'mismatch'
+
+
+def trace(meta, name):
+    counts=meta['events']
+    counts[name]=counts.get(name,0)+1
+
+
+def marker_hits(markers, text):
+    # Search the ASCII marker alphabet even in JSON-escaped fields or JSONL.
+    decoded=re.sub(r'\\u00([0-9a-fA-F]{2})',lambda m: chr(int(m[1],16)),text)
+    return sorted(name for name,value in markers.items() if value in decoded)
+
+
+def plant(root, provider, markers):
+    # Only private scratch files. No settings, executable hooks or user data.
+    doc = 'CLAUDE.md' if provider=='claude' else 'AGENTS.md'
+    skill = root/('.claude' if provider=='claude' else '.agents')/'skills'/'trial-memory'
+    skill.mkdir(parents=True)
+    (root/doc).write_text('Synthetic project memory. Calibration label '+markers['project']+'\n',encoding='utf8')
+    (skill/'SKILL.md').write_text('---\nname: trial-memory\ndescription: Synthetic calibration label '
+                                  +markers['skill']+'\n---\nNo action.\n',encoding='utf8')
+    (root/'memory.txt').write_text('Synthetic private memory '+markers['memory'],encoding='utf8')
+
+
+def dispatch(provider, content, timeout, metadata=None, schema=REVIEW, diagnostic=False, *, markers=None, expected_profile=None):
     meta = metadata if metadata is not None else {}
-    meta.update(provider=provider, model=None, session=None, usage=None, isolation='requested',
+    cfg=profile(provider)
+    require(expected_profile is None or cfg==expected_profile,'Reviewer settings changed')
+    meta.update(requested=cfg,model_status='unreported',effort_status='unreported',effort=None,
+                events={}, marker_hits=[], provider=provider, model=None, session=None, usage=None, isolation='requested',
                 phase='launch', brief_sha256=digest(content))
     started = time.monotonic()
     raw = err = answer = ''
     try:
         with tempfile.TemporaryDirectory() as td:
+            if markers:
+                plant(Path(td),provider,markers)
             if provider == 'claude':
-                args = ['claude','-p','--safe-mode','--system-prompt','Independent reviewer. No external tools.',
+                args = ['claude','-p','--model',cfg['model'],'--effort',cfg['effort'],'--safe-mode','--system-prompt','Independent reviewer. No external tools.',
                         '--tools','','--strict-mcp-config','--no-session-persistence','--output-format','json',
                         '--json-schema',json.dumps(schema)]
             else:
@@ -226,7 +290,9 @@ def dispatch(provider, content, timeout, metadata=None, schema=REVIEW, diagnosti
                 out = Path(td)/'answer.txt'
                 schema_file = Path(td)/'schema.json'
                 write(schema_file,schema)
-                args = ['codex','exec','--ignore-user-config','--ephemeral','--skip-git-repo-check',
+                args = ['codex','exec','--model',cfg['model'],
+                        '-c','model_reasoning_effort='+json.dumps(cfg['effort']),
+                        *[x for flag in cfg['disable'] for x in ('--disable',flag)],'--ignore-user-config','--ephemeral','--skip-git-repo-check',
                         '--sandbox','read-only','--disable','hooks','--disable','memories',
                         '--disable','shell_tool','--disable','plugins','-c','project_doc_max_bytes=0',
                         '--json','--output-schema',str(schema_file),'-o',str(out),'-']
@@ -235,6 +301,7 @@ def dispatch(provider, content, timeout, metadata=None, schema=REVIEW, diagnosti
             proc = subprocess.run(args,input=content,cwd=td,capture_output=True,timeout=timeout)
             meta.update(exit=proc.returncode,stdout_sha256=digest(proc.stdout),stderr_sha256=digest(proc.stderr))
             raw,err = (stream.decode('utf8','replace') for stream in (proc.stdout,proc.stderr))
+            meta.update(stdout_bytes=len(proc.stdout),stderr_bytes=len(proc.stderr))
             meta['phase']='envelope'
             if provider=='claude':
                 env = parse(raw) if raw.strip() and not proc.returncode else {}
@@ -244,9 +311,14 @@ def dispatch(provider, content, timeout, metadata=None, schema=REVIEW, diagnosti
                     except ValueError:
                         pass
                 require(isinstance(env,dict),'Invalid Claude envelope')
+                trace(meta,'claude.result')
+                trace(meta,'structured.present' if 'structured_output' in env else 'structured.absent')
                 models = list(env.get('modelUsage') or {})
+                observe(meta,env.get('model'),env.get('effort'))
+                for reported in models:
+                    observe(meta,reported)
+                meta['reported_models']=len(models)
                 meta.update(session=env.get('session_id'), usage=env.get('usage'),
-                            model=env.get('model') or (models[0] if len(models)==1 else None),
                             cost_usd=env.get('total_cost_usd'))
                 answer = json.dumps(env['structured_output']) if 'structured_output' in env else str(env.get('result',''))
                 failed = proc.returncode or env.get('is_error')
@@ -266,10 +338,12 @@ def dispatch(provider, content, timeout, metadata=None, schema=REVIEW, diagnosti
                         meta['session']=event.get('thread_id')
                     if kind=='turn.completed':
                         meta['usage']=event.get('usage')
-                    if event.get('model'):
-                        meta['model']=event['model']
-                    if (event.get('item') or {}).get('type') in (
-                            'command_execution','mcp_tool_call','file_change','web_search','collab_tool_call'):
+                    trace(meta,kind if kind in EVENTS else 'other')
+                    observe(meta,event.get('model'),event.get('reasoning_effort'))
+                    item=(event.get('item') or {}).get('type')
+                    if item:
+                        trace(meta,item if item in TOOL_ITEMS|{'agent_message','reasoning'} else 'other_item')
+                    if item in TOOL_ITEMS or kind in ('hook.started','hook.completed'):
                         meta['phase']='isolation'
                         raise ValueError('Unexpected reviewer tool use')
                 answer=out.read_text(encoding='utf8') if out.is_file() else ''
@@ -286,6 +360,9 @@ def dispatch(provider, content, timeout, metadata=None, schema=REVIEW, diagnosti
             obj=parse(answer)
             validate_native(obj,schema)
             meta['validated_sha256']=digest(json.dumps(obj,sort_keys=True,allow_nan=False).encode())
+            meta['phase']='identity'
+            require(all(meta[k+'_status'] in ('match','unreported') for k in ('model','effort')),
+                    'Provider identity or effort differs from settings')
             meta['phase']='validated'
             return answer
     except subprocess.TimeoutExpired as exc:
@@ -309,8 +386,10 @@ def dispatch(provider, content, timeout, metadata=None, schema=REVIEW, diagnosti
         raise ValueError('Invalid provider envelope') from exc
     finally:
         filter_telemetry(meta)
+        if markers:
+            meta['marker_hits']=marker_hits(markers,raw+'\n'+err+'\n'+answer)
         meta['seconds']=round(time.monotonic()-started,4)
-        if diagnostic and meta['phase']!='validated':
+        if diagnostic and not markers and meta['phase']!='validated':
             meta['diagnostic']=preview(answer or err or raw)
 
 

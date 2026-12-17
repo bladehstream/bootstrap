@@ -20,7 +20,7 @@ PACKS = {
 COMPANIONS = {
     "tdd": ("tests.md", "mocking.md"),
     "codebase-design": ("DEEPENING.md", "DESIGN-IT-TWICE.md"),
-    "independent-review": ("scripts/review.py", "scripts/check_suite.py", "GUIDE.md"),
+    "independent-review": ("scripts/review.py", "scripts/reviewers.json", "scripts/check_suite.py", "GUIDE.md"),
     "writing-for-agents": ("SKILL-MECHANICS.md",),
     "domain-modeling": ("ADR-FORMAT.md", "GLOSSARY-FORMAT.md"),
 }

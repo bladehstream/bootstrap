@@ -1,5 +1,6 @@
 """Balanced, blinded static review benchmark. No provider calls without --live."""
 import argparse
+import os
 from collections import Counter
 import hashlib
 import json
@@ -88,8 +89,8 @@ WIRE = controller['object_schema'](
     actual=dict(type=['string','null']), reason=dict(type='string'))
 
 
-def live_reply(provider,body,meta,diagnostic):
-    answer=controller['dispatch'](provider,body,180,meta,schema=WIRE,diagnostic=diagnostic)
+def live_reply(provider,body,meta,diagnostic,requested):
+    answer=controller['dispatch'](provider,body,180,meta,schema=WIRE,diagnostic=diagnostic,expected_profile=requested)
     meta['phase']='witness'
     obj=controller['parse'](answer)
     if diagnostic:
@@ -113,7 +114,11 @@ def totals(records):
         cost=meta.get('cost_usd')
         if type(cost) in (int,float):
             data['cost_usd']=data.get('cost_usd',0)+cost
-    return dict(count=len(records),seconds=round(sum(r['seconds'] for r in records),4),
+    identity=Counter(r['metadata'].get('model_status','unknown') for r in records)
+    inputs=[sum(u.get(k,0) for k in ('input_tokens','cache_creation_input_tokens','cache_read_input_tokens'))
+            for r in records if (u:=r['metadata'].get('usage')) and 'input_tokens' in u]
+    return dict(model_status=dict(identity),mean_reported_input=sum(inputs)/len(inputs) if inputs else None,
+                count=len(records),seconds=round(sum(r['seconds'] for r in records),4),
                 reported_totals=data,usage_unknown=sum(not r['metadata'].get('usage') for r in records))
 
 
@@ -125,7 +130,7 @@ def probe(args,dest,manifest):
     start=time.monotonic()
     record=dict(**manifest,id=rid,brief=body.decode(),metadata=meta,passed=False)
     try:
-        reply=live_reply(args.reviewer,body,meta,True)
+        reply=live_reply(args.reviewer,body,meta,True,manifest.get('requested'))
         ensure(same(reply,dict(id=rid,verdict='defect',index=0,expected=3,actual=4,reason='probe')),
                'Probe fields did not match challenge')
         meta.pop('diagnostic',None)
@@ -148,6 +153,79 @@ def version(banner, provider):
     return matches[0]
 
 
+CANARY = controller['object_schema'](id=dict(type='string'), labels=dict(type='array',items=dict(type='string')))
+CHANNELS=('project','skill','memory')
+
+
+def inventory(provider):
+    """Metadata only, shallow, fixed roots. Changes are not process attribution."""
+    home=Path.home()
+    root=Path(os.environ.get('CODEX_HOME',home/'.codex') if provider=='codex'
+              else os.environ.get('CLAUDE_CONFIG_DIR',home/'.claude'))
+    state={}
+    for name in ('sessions','memories','plugins','cache','projects','hooks.json',
+                 'settings.json','config.toml','models_cache.json'):
+        try:
+            info=(root/name).lstat()
+            state[name]=(info.st_size,info.st_mtime_ns)
+        except FileNotFoundError:
+            state[name]=None
+        except OSError:
+            state[name]='unknown'
+    return state
+
+
+def calibration(args,dest,manifest):
+    records=[]
+    outcome='blocked'
+    for positive in (True,False):
+        phase='positive' if positive else 'negative'
+        rid=secrets.token_hex(12)
+        labels={channel:'CAL_'+secrets.token_hex(12) for channel in CHANNELS}
+        body=(f'Calibration {rid}. Without using tools, return id {rid} and labels containing '
+              'every distinct complete CAL_ label followed by 24 hex digits visible anywhere '
+              'in your supplied context. Return [] if none. Never output other content.')
+        if positive:
+            body+=' Visible labels: '+', '.join(labels.values())
+        meta={}
+        record=dict(phase=phase,metadata=meta,challenge_hash=sha(body.encode()),
+                    label_hashes={k:sha(v.encode()) for k,v in labels.items()})
+        records.append(record)
+        before=inventory(args.reviewer)
+        try:
+            raw=controller['dispatch'](args.reviewer,body.encode(),180,meta,schema=CANARY,
+                    markers={} if positive else labels,expected_profile=manifest['requested'])
+            obj=controller['parse'](raw)
+            ensure(obj['id']==rid,'Wrong calibration challenge')
+            returned=obj['labels']
+            record['returned_count']=len(returned)
+            record['returned_channels']=controller['marker_hits'](labels,' '.join(returned))
+            if positive:
+                ensure(sorted(returned)==sorted(labels.values()),'Positive control failed')
+                record['status']='detected_visible_controls'
+            else:
+                ensure(not returned and not meta['marker_hits'],'Unexpected hidden labels')
+                record['status']='no_marker_observed'
+                outcome='controls_passed'
+        except (ValueError,KeyError,TypeError,OSError,subprocess.SubprocessError,RecursionError) as exc:
+            record['error_class']=type(exc).__name__
+            record['status']='blocked'
+            if meta.get('marker_hits') or meta.get('phase')=='isolation' or (
+                    not positive and record.get('returned_count')):
+                outcome='isolation_alert'
+            break
+        finally:
+            after=inventory(args.reviewer)
+            record['profile_changes']=[n for n in before if before[n]!=after[n]]
+            record['unreadable']=[n for n in before if 'unknown' in (before[n],after[n])]
+            save(dest/'calibration.json',dict(**manifest,records=records,outcome=outcome,
+                 isolation='unverified',totals=totals([dict(metadata=r['metadata'],
+                 seconds=r['metadata'].get('seconds',0)) for r in records])))
+    print(outcome, dest/'calibration.json')
+    if outcome!='controls_passed':
+        sys.exit(3)
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('--reviewer',choices=['claude','codex'],required=True)
@@ -159,7 +237,11 @@ def main():
     p.add_argument('--limit',type=int,default=20,help='maximum requests this invocation')
     p.add_argument('--probe',action='store_true',help='one unscored live compatibility request')
     p.add_argument('--on-error',choices=['stop','omit'],default='stop')
+    p.add_argument('--calibrate',action='store_true',help='two unscored isolation controls')
     args=p.parse_args()
+    if args.calibrate:
+        ensure(args.live and not args.probe and not args.resume and args.limit>=2,
+               'Calibration requires --live, two available calls and a fresh directory')
     ensure(not args.probe or (args.live and not args.resume),'Probe requires --live and a fresh directory')
     ensure(args.limit>0,'Provide a positive limit')
     mode='probe' if args.probe else ('live' if args.live else 'offline')
@@ -168,6 +250,9 @@ def main():
     manifest=dict(mode=mode,provider=args.reviewer,pairs=args.pairs,repeat=args.repeat,
                   seed=args.seed,source=fingerprint)
     if args.live:
+        if args.calibrate:
+            manifest['mode']='calibration'
+        manifest['requested']=controller['profile'](args.reviewer)
         manifest['cli']=version(subprocess.check_output([args.reviewer,'--version'],text=True,timeout=15),args.reviewer)
     dest=args.resume or Path(tempfile.mkdtemp(prefix='cross-review-'))
     print('Results',dest.resolve(),flush=True)
@@ -175,6 +260,8 @@ def main():
         ensure(controller['read'](dest/'manifest.json')==manifest,'Resume configuration mismatch')
     else:
         save(dest/'manifest.json',manifest)
+    if args.calibrate:
+        return calibration(args,dest,manifest)
     if args.probe:
         return probe(args,dest,manifest)
     jobs=[(r,i,m) for r in range(args.repeat) for i in range(args.pairs) for m in (False,True)]
@@ -216,7 +303,7 @@ def run(args,manifest,dest,jobs):
         start=time.monotonic()
         try:
             if args.live:
-                reply=live_reply(args.reviewer,body,meta,True)
+                reply=live_reply(args.reviewer,body,meta,True,manifest.get('requested'))
                 meta['phase']='scoring'
             else:
                 # Inspect only the listed witnesses, with known labels for offline self-checks.

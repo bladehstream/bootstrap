@@ -1,3 +1,7 @@
+# Cross-review V2.2
+
+Start with [model and isolation calibration](pilot/CALIBRATION.md). Run one direction at a time.
+
 # Cross-review v2.1
 
 Start with [the local benchmark](pilot/BENCHMARK.md). The previous pilot remains at commit 9274da8.

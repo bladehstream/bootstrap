@@ -1,0 +1,14 @@
+{
+  "claude": {
+    "model": "claude-opus-5-5",
+    "effort": "high",
+    "isolation": "L2",
+    "disable": []
+  },
+  "codex": {
+    "model": "gpt-6.2-sol",
+    "effort": "high",
+    "isolation": "L2",
+    "disable": ["apps", "browser_use", "image_generation", "multi_agent", "unified_exec", "goals"]
+  }
+}

@@ -1,3 +1,5 @@
+For V2.2, run [calibration](CALIBRATION.md) first. The instructions below cover separate experiments.
+
 # Cross-review v2.1
 
 Run from the root of this branch using a clean checkout. Use Linux first. Windows requires native executables on PATH. Use Python 3.11+ with Git and a separate virtual environment. No GitHub publication is needed.
