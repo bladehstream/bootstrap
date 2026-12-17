@@ -19,7 +19,7 @@ python .agents/skills/independent-review/scripts/review.py submit --task signed-
 python .agents/skills/independent-review/scripts/review.py status --task signed-sums
 ```
 
-Alternatively replace --reply and its path with --send claude for a Codex build or --send codex for a Claude build. This transmits the brief to the selected provider using the local CLI and may consume quota. Explicit send only. No automatic fallback. For L2, existing authentication is permitted with native isolation flags. A non-JSON reply blocks submission. Use --timeout SECONDS before --check or --send to adjust the default 600 seconds.
+Alternatively replace --reply and its path with --send claude for a Codex build or --send codex for a Claude build. This transmits the brief to the selected provider using the local CLI and may consume quota. Explicit send only. No automatic fallback. For live submission also supply --auth-file PATH to the approved owner-only auth.json (Codex) or .credentials.json (Claude). Only Linux L3 is supported. Use --binary PATH if the installed launcher wraps a native ELF. A non-JSON reply blocks submission. Use --timeout SECONDS before --check or --send to adjust the default 600 seconds.
 
 5. Check each observation against the actual log and reviewer findings. Resolve every material issue. A change request or inconclusive result exits nonzero. After edits, prepare a new review against the original base. Harness keeps the old records. Run status again immediately before any human decision and check the target branch has not moved. Review the full task separately using evidence-harness validate. No command merges or approves changes.
 
@@ -33,8 +33,14 @@ This is a local workflow for trusted contributors. Temporary clones still execut
 
 For a Python application, add --zero-skips and one --require FULL.TEST.ID for each required test after check_suite.py. Capture the list independently before dispatch. Read the final JSON line of check.log for passed, missing and skipped IDs. Without explicit IDs, a generic command still relies on its own exit policy. The balance verifier additionally checks application IDs independently.
 
-Submit and status use 0 for clean, 10 for changes requested, 11 for inconclusive and 2 for blocked. A completed review prints a final JSON outcome. Each live attempt writes metadata with output hashes. Missing model, session and usage remain unknown. The original reply retains finding confidence. Submit a valid JSON object or one fenced JSON object. Use a new prepare after interrupted writes. A separate clean profile is optional. V2.1 live replies require native structured output and local schema validation. Project review attempts keep hashes and metadata without synthetic benchmark previews.
+Submit and status use 0 for clean, 10 for changes requested, 11 for inconclusive and 2 for blocked. A completed review prints a final JSON outcome. Each live attempt writes metadata with output hashes. Missing model, session and usage remain unknown. The original reply retains finding confidence. Submit a valid JSON object or one fenced JSON object. Use a new prepare after interrupted writes. A fresh disposable home is mandatory for automated review. V2.1 live replies require native structured output and local schema validation. Project review attempts keep hashes and metadata without synthetic benchmark previews.
 
 ## V2.2 provider identity
 
 The installed scripts/reviewers.json file selects models, reasoning effort and additional Codex restrictions for this project. Review it before sending. Each attempt records requested settings, invocation flags, observed provider values when supplied, and event counts without event payloads. An explicit mismatch blocks. An unreported value stays unknown. The profile is a local policy, not an attestation. In a bootstrap checkout see pilot/CALIBRATION.md for synthetic isolation checks. Never pass hidden markers, private reviews or memory contents to the builder.
+
+## V2.4 live prerequisites
+
+Use only a trusted unmanaged Linux host with /usr/bin/bwrap, inotify, working user namespaces and file-based subscription login. The credential file is mounted read-only. No copies or environment tokens are passed. The controller verifies a synthetic boundary and native version before sending. The installed path sends one approved brief, without pilot calibration or scoring. Missing prerequisites block. Use manual review on other platforms.
+
+The sandbox shares networking and mounts /usr and selected system files. Trust the CLI and local runtime. Read-only mounts cannot prevent provider-side account changes or guarantee refresh. Keep checkouts and personal data outside runtime mounts. Never bypass managed policy.

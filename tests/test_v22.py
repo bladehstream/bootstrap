@@ -11,6 +11,15 @@ ROOT=Path(__file__).resolve().parents[1]
 with patch.object(sys,'path',[str(ROOT/'pilot'),*sys.path]):
     bench=runpy.run_path(str(ROOT/'pilot/benchmark.py'))
 ctrl=bench['controller']
+original_dispatch=ctrl['dispatch']
+def simulated(provider,*args,**kw):
+    def run(cmd,**options):
+        if kw.get('markers'):
+            ctrl['plant'](Path(options['cwd']),provider,kw['markers'])
+        return subprocess.run(cmd,**options)
+    kw['transport']=run
+    return original_dispatch(provider,*args,**kw)
+ctrl['dispatch']=simulated
 
 
 class Identity(unittest.TestCase):

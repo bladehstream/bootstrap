@@ -1,10 +1,6 @@
-# Cross-review V2.2
+# Cross-review V2.4
 
-Start with [model and isolation calibration](pilot/CALIBRATION.md). Run one direction at a time.
-
-# Cross-review v2.1
-
-Start with [the local benchmark](pilot/BENCHMARK.md). The previous pilot remains at commit 9274da8.
+Start with the [Linux L3 calibration and scoring runbook](pilot/SEPARATION.md). Run one direction at a time.
 
 # ICM + OKF with independent review · Sandbox pilot
 

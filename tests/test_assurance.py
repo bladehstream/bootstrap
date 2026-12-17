@@ -107,6 +107,40 @@ class ReviewFlow(unittest.TestCase):
             review('status',fail=True)
             call('git','checkout','--detach','HEAD~1')
             review('status')
+            # Exercise the installed send path with a synthetic CLI. Replace only
+            # ELF discovery so the test fixture can be a Python executable.
+            live = prepare('check.py')
+            self.assertIn('auth-file',review('submit','--send','claude',fail=True))
+            exe = Path(td)/'claude'
+            exe.write_text("""#!/usr/bin/python3
+import sys, os, json, re
+assert 'CLAUDE_CODE_MESSAGING_TOKEN' not in os.environ
+if '--version' in sys.argv:
+    print('1.2.3')
+    sys.exit()
+brief=sys.stdin.read()
+assert 'BUILDER_CLAIM' not in brief
+rid=re.search('"review_id":"(.*?)"',brief)[1]
+obj=dict(review_id=rid,verdict='no_findings',spec='fixture',engineering='fixture',
+         adversarial='fixture',evidence='fixture',findings=[])
+print(json.dumps(dict(structured_output=obj)))
+""")
+            exe.chmod(0o700)
+            auth=Path(td)/'.credentials.json'
+            auth.write_text('synthetic')
+            auth.chmod(0o600)
+            driver="""import sys,os,runpy
+from pathlib import Path
+tool,exe,auth=sys.argv[1:]
+os.environ['CLAUDE_CODE_MESSAGING_TOKEN']='synthetic'
+mod=runpy.run_path(tool)
+mod['L3']['prepare'].__globals__['binary']=lambda *args:Path(exe)
+sys.argv=[tool,'submit','--task','addition','--send','claude','--auth-file',auth]
+mod['main']()
+"""
+            call(sys.executable,'-c',driver,tool,exe,auth)
+            self.assertEqual(json.loads((live/'provider.json').read_text())['boundary'],'L3')
+            review('status')
             (task/'acceptance.md').write_text('Changed requirements')
             self.assertIn('stale',review('status',fail=True))
 
@@ -156,4 +190,4 @@ class ControllerTest(unittest.TestCase):
             return subprocess.CompletedProcess(args,0,b'{}',b'')
         with patch('subprocess.run',side_effect=fake):
             for name in ('claude','codex'):
-                self.assertEqual(dispatch(name,b'blind brief',10,schema={"type":"object","properties":{}}),'{}')
+                self.assertEqual(dispatch(name,b'blind brief',10,transport=subprocess.run,schema={"type":"object","properties":{}}),'{}')

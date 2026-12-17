@@ -5,7 +5,7 @@ Use this same instruction once in Claude Code and once in Codex. Each session ow
 ## 1. Preflight and containment
 
 1. Read this branch's tracked files only. Use a fresh clone of bladehstream/bootstrap at the requested revision inside a unique OS temporary directory. If already running in that fresh clone, reuse it. Record the full SHA. Keep the source clone clean. Use the local bootstrap.py here, never the upstream sync command. Never change a global setting, push, merge, deploy, delete an existing folder or work on a real project.
-2. Check Git, Python 3.11 or newer, and both provider CLIs with their version commands. For L2 use the existing authenticated profile with the supplied isolation flags for the opposite provider. Check its help against the flags in extras/skills/independent-review/scripts/review.py. If unavailable, finish offline tests and report the live step as BLOCKED. Do not expose credentials, bypass permission prompts or change providers.
+2. Check Git, Python 3.11 or newer, and both provider CLIs with their version commands. Follow [L3 prerequisites](SEPARATION.md) and substitute the opposite reviewer’s approved file path for AUTH_FILE. Check its help against the flags in extras/skills/independent-review/scripts/review.py. If unavailable, finish offline tests and report the live step as BLOCKED. Do not expose credentials, bypass permission prompts or change providers.
 3. In the temporary parent create a dedicated venv outside the clone. Activate it or prepend its Scripts directory on Windows or bin directory on Linux to PATH for every command. Install with the venv Python using `python -m pip install -r requirements.txt ai-sdlc-harness==1.2.0` from the clone. Verify `evidence-harness --version`. Keep logs outside both Git working trees. If installation fails, report the actual error.
 4. Run `python extras/skills/independent-review/scripts/check_suite.py`. Require the full suite to pass with no skips, including test_lifecycle. These tests simulate providers. Record the result separately from live review. Stop before sending if regression tests fail.
 
@@ -29,7 +29,7 @@ python .agents/skills/independent-review/scripts/review.py prepare --task balanc
 3. Inspect the new brief.txt and check.log in the printed folder. Require an exit-zero check, no BUILDER_ONLY marker, no private information and a patch limited to the two synthetic files. Never send a log, workspace path, real project source or secrets. Invoke the opposite CLI once through the controller, replacing REVIEWER with claude or codex.
 
 ```sh
-python .agents/skills/independent-review/scripts/review.py submit --task balance --send REVIEWER
+python .agents/skills/independent-review/scripts/review.py submit --task balance --send REVIEWER --auth-file AUTH_FILE
 ```
 
 4. A changes_requested verdict exits nonzero by design. Verify the saved response.json, result.json, run.json and review ID. A provider error, malformed JSON or timeout is BLOCKED, never a successful detection. Do not invent or manually repair a provider reply. Record whether the reviewer independently identified the sign error when debits exceed credits. If it missed the bug, preserve that failure and continue to the correction if a valid response exists.

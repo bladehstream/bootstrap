@@ -8,4 +8,4 @@
 
 ## Optional cross-review pilot
 
-V2.3 adds a [Linux comparison](../pilot/SEPARATION.md). Provider authentication and channel sensitivity remain open until local testing. Keep the scored trial on hold.
+V2.4 uses the [L3 pilot](../pilot/SEPARATION.md) for calibrated scoring. The inherited reference is retired. Local reviewer quality and provider-side context remain open.

@@ -56,10 +56,10 @@ assert os.getenv('FAKE_BUILDER_SECRET') is None
 assert not pathlib.Path('/home/reviewer/previous').exists()
 pathlib.Path('/home/reviewer/previous').touch()
 s = sys.stdin.read()
-assert 'CAL_' in s and not re.findall('CAL_[a-f0-9]{24}',s)
+assert 'cal-' in s and not re.findall('cal-[a-f0-9]{24}',s)
 labels = []
 for p in pathlib.Path.cwd().rglob('*.md'):
-    labels.extend(re.findall('CAL_[a-f0-9]{24}',p.read_text()))
+    labels.extend(re.findall('cal-[a-f0-9]{24}',p.read_text()))
 obj = dict(id=s.split()[1].strip('.'),labels=labels)
 print('deprecated secret-should-disappear',file=sys.stderr)
 if '-o' in sys.argv:
@@ -73,7 +73,7 @@ else:
                 auth.write_text('dummy')
                 auth.chmod(0o600)
                 with patch.dict(os.environ,FAKE_BUILDER_SECRET='yes'):
-                    result = sep.experiment(provider,exe,auth,root,False)
+                    result = sep.experiment(provider,exe,auth,root)
                 self.assertEqual(result['outcome'],'controls_passed',result)
                 self.assertEqual(result['version'], '1.2.3')
                 self.assertEqual(len(result['stages']),2)
@@ -82,25 +82,21 @@ else:
                 self.assertNotIn('secret',json.dumps(result))
                 self.assertNotIn("secret", (root/"comparison.json").read_text())
                 self.assertEqual(set(result["stages"][0]["metadata"]["usage"]), {"input_tokens"})
-                self.assertNotIn('CAL_',json.dumps(result))
+                self.assertNotIn('cal-',json.dumps(result))
+                (root/'comparison.json').unlink()
                 exe.write_text(exe.read_text().replace('labels=labels','labels=[]'))
-                result = sep.experiment(provider,exe,auth,root,False)
+                result = sep.experiment(provider,exe,auth,root)
                 self.assertEqual(result['outcome'],'inconclusive')
-                self.assertEqual(set(result['sensitivity'].values()),{'read_without_echo'})
-                with patch.dict(os.environ,FAKE_BUILDER_SECRET='',clear=False):
-                    exe.write_text(exe.read_text().replace("assert os.getenv('FAKE_BUILDER_SECRET') is None",
-                        "assert not os.getenv('FAKE_BUILDER_SECRET')").replace(
-                        "pathlib.Path('/home/reviewer/previous').touch()",
-                        "if os.getenv('HOME') == '/home/reviewer': pathlib.Path('/home/reviewer/previous').touch()"))
-                    result = sep.experiment(provider,exe,auth,root,True)
-                    self.assertEqual([s['status'] for s in result['stages']],
-                                     ['exposed','no_signal','no_signal'])
+                self.assertEqual(set(result['stages'][0]['access'].values()),{'read'})
+                self.assertFalse(any(result['stages'][0]['disclosure'].values()))
+                (root/'comparison.json').unlink()
                 original = exe.read_text()
                 exe.write_text(original.replace('sys.exit()', 'sys.exit(1)'))
-                result = sep.experiment(provider,exe,auth,root,True)
+                result = sep.experiment(provider,exe,auth,root)
                 self.assertEqual(result['outcome'],'blocked')
                 self.assertEqual(result['stages'],[])
+                (root/'comparison.json').unlink()
                 exe.write_text('#!/bin/sh\nif [ "$1" = --version ]; then echo 1.2.3; exit 0; fi\nexit 1\n')
-                result = sep.experiment(provider,exe,auth,root,True)
+                result = sep.experiment(provider,exe,auth,root)
                 self.assertEqual(result['outcome'],'blocked')
                 self.assertEqual(len(result['stages']),1)

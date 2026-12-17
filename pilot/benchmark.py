@@ -89,8 +89,11 @@ WIRE = controller['object_schema'](
     actual=dict(type=['string','null']), reason=dict(type='string'))
 
 
-def live_reply(provider,body,meta,diagnostic,requested):
-    answer=controller['dispatch'](provider,body,180,meta,schema=WIRE,diagnostic=diagnostic,expected_profile=requested)
+def live_reply(provider,body,meta,diagnostic,requested,transport=None,markers=None):
+    answer=controller['dispatch'](provider,body,180,meta,schema=WIRE,diagnostic=diagnostic,expected_profile=requested,transport=transport,markers=markers)
+    if markers and meta["marker_hits"]:
+        meta["phase"]="isolation"
+        raise ValueError("Calibration marker replay")
     meta['phase']='witness'
     obj=controller['parse'](answer)
     if diagnostic:
@@ -239,21 +242,14 @@ def main():
     p.add_argument('--on-error',choices=['stop','omit'],default='stop')
     p.add_argument('--calibrate',action='store_true',help='two unscored isolation controls')
     args=p.parse_args()
-    if args.calibrate:
-        ensure(args.live and not args.probe and not args.resume and args.limit>=2,
-               'Calibration requires --live, two available calls and a fresh directory')
-    ensure(not args.probe or (args.live and not args.resume),'Probe requires --live and a fresh directory')
+    ensure(not (args.live or args.probe or args.calibrate),
+           'Legacy live path retired. Use pilot/separation.py for L3.')
     ensure(args.limit>0,'Provide a positive limit')
     mode='probe' if args.probe else ('live' if args.live else 'offline')
     fingerprint=sha(b''.join(path.read_bytes() for path in
         [Path(__file__),ROOT/'pilot/cases.py',ROOT/'extras/skills/independent-review/scripts/review.py']))
     manifest=dict(mode=mode,provider=args.reviewer,pairs=args.pairs,repeat=args.repeat,
                   seed=args.seed,source=fingerprint)
-    if args.live:
-        if args.calibrate:
-            manifest['mode']='calibration'
-        manifest['requested']=controller['profile'](args.reviewer)
-        manifest['cli']=version(subprocess.check_output([args.reviewer,'--version'],text=True,timeout=15),args.reviewer)
     dest=args.resume or Path(tempfile.mkdtemp(prefix='cross-review-'))
     print('Results',dest.resolve(),flush=True)
     if args.resume:

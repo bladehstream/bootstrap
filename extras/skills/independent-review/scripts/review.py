@@ -1,5 +1,6 @@
 """Controller for a trusted local Git checkout and Evidence Harness 1.2.0."""
 import argparse
+import runpy
 import hashlib
 import json
 import os
@@ -205,10 +206,11 @@ def filter_telemetry(meta):
     for key in ('model','session'):
         value=meta.get(key)
         if (not isinstance(value,str) or not re.fullmatch(r'[a-zA-Z0-9._:-]{1,96}',value)
-                or re.search(r'(?i)CAL_|secret|sk-|password|bearer|gh[pousr]_',value)):
+                or re.search(r'(?i)CAL[-_]|secret|sk-|password|bearer|gh[pousr]_',value)):
             meta[key]=None
 
 
+L3 = runpy.run_path(str(Path(__file__).resolve().with_name('isolation.py')))
 SETTINGS = Path(__file__).resolve().with_name('reviewers.json')
 EXTRA_FLAGS = {'apps','browser_use','image_generation','multi_agent','unified_exec','goals'}
 EVENTS = {'thread.started','turn.started','turn.completed','turn.failed','item.started',
@@ -220,7 +222,7 @@ TOOL_ITEMS = {'command_execution','mcp_tool_call','file_change','web_search',
 def profile(provider):
     config=read(SETTINGS)[provider]
     require(isinstance(config,dict) and set(config)=={'model','effort','disable','isolation'}
-            and config['isolation']=='L2' and config['effort'] in ('low','medium','high')
+            and config['isolation']=='L3' and config['effort'] in ('low','medium','high')
             and isinstance(config['model'],str)
             and re.fullmatch(r'[a-zA-Z0-9][a-zA-Z0-9._-]{0,79}',config['model'])
             and isinstance(config['disable'],list)
@@ -270,6 +272,7 @@ def plant(root, provider, markers):
 
 def dispatch(provider, content, timeout, metadata=None, schema=REVIEW, diagnostic=False, *, markers=None, expected_profile=None, transport=None):
     meta = metadata if metadata is not None else {}
+    require(callable(transport), 'Explicit isolated transport required')
     cfg=profile(provider)
     require(expected_profile is None or cfg==expected_profile,'Reviewer settings changed')
     meta.update(requested=cfg,model_status='unreported',effort_status='unreported',effort=None,
@@ -279,8 +282,6 @@ def dispatch(provider, content, timeout, metadata=None, schema=REVIEW, diagnosti
     raw = err = answer = ''
     try:
         with tempfile.TemporaryDirectory() as td:
-            if markers and transport is None:
-                plant(Path(td),provider,markers)
             if provider == 'claude':
                 args = ['claude','-p','--model',cfg['model'],'--effort',cfg['effort'],'--safe-mode','--system-prompt','Independent reviewer. No external tools.',
                         '--tools','','--strict-mcp-config','--no-session-persistence','--output-format','json',
@@ -298,7 +299,7 @@ def dispatch(provider, content, timeout, metadata=None, schema=REVIEW, diagnosti
                         '--json','--output-schema',str(schema_file),'-o',str(out),'-']
             meta['flags'] = args[1:-1] if provider=='claude' else args[1:-4]
             meta['schema_sha256'] = digest(json.dumps(schema).encode())
-            proc = (transport or subprocess.run)(args,input=content,cwd=td,capture_output=True,timeout=timeout)
+            proc = transport(args,input=content,cwd=td,capture_output=True,timeout=timeout)
             meta.update(exit=proc.returncode,stdout_sha256=digest(proc.stdout),stderr_sha256=digest(proc.stderr))
             raw,err = (stream.decode('utf8','replace') for stream in (proc.stdout,proc.stderr))
             meta.update(stdout_bytes=len(proc.stdout),stderr_bytes=len(proc.stderr))
@@ -307,6 +308,8 @@ def dispatch(provider, content, timeout, metadata=None, schema=REVIEW, diagnosti
                 ('login_required',r'not logged in|unauthorized|authentication failed'),
                 ('read_only',r'read.only file system'),('permission',r'permission denied'),
                 ('namespace',r'bwrap:')) if re.search(pattern,err,re.I)]
+            if err and not meta['warnings']:
+                meta['warnings']=['unclassified_stderr']
             meta['phase']='envelope'
             if provider=='claude':
                 env = parse(raw) if raw.strip() and not proc.returncode else {}
@@ -352,6 +355,10 @@ def dispatch(provider, content, timeout, metadata=None, schema=REVIEW, diagnosti
                     item=(event.get('item') or {}).get('type')
                     if item:
                         trace(meta,item if item in TOOL_ITEMS|{'agent_message','reasoning'} else 'other_item')
+                    for category,value in (('event',kind),('item',item)):
+                        known=EVENTS if category=='event' else TOOL_ITEMS|{'agent_message','reasoning'}
+                        if value and value not in known:
+                            trace(meta, category+'_sha256_'+digest(str(value).encode())[:16])
                     if item in TOOL_ITEMS or kind in ('hook.started','hook.completed'):
                         meta['phase']='isolation'
                         raise ValueError('Unexpected reviewer tool use')
@@ -362,7 +369,7 @@ def dispatch(provider, content, timeout, metadata=None, schema=REVIEW, diagnosti
             meta['phase']='isolation'
             require(not re.search(r'braind reports|\bNO_RECALL\b|BUILDER_ONLY',raw+answer+err,re.I),
                     'Unexpected memory or private marker')
-            meta['isolation']='flags applied, no known marker observed, separation unverified'
+            meta['isolation']='known memory signatures absent, see marker_hits separately'
             meta['phase']='schema'
             if provider=='claude':
                 require('structured_output' in env, 'Claude response missing structured_output')
@@ -444,9 +451,14 @@ def submit(a):
         require(a.send != receipt['builder'], 'Choose the other reviewer')
         meta = {}
         try:
-            reply = decode_reply(dispatch(a.send,(folder/'brief.txt').read_bytes(),a.timeout,meta))
+            meta['phase']='boundary_preflight'
+            runner = L3['prepare'](a.send, a.binary, a.auth_file, meta)
+            require(checked(a.task,'pending') == (folder,receipt), 'Candidate changed')
+            reply = decode_reply(dispatch(a.send,(folder/'brief.txt').read_bytes(),a.timeout,meta,
+                                          transport=runner))
             convert(reply, folder, receipt, a.send)
         finally:
+            meta.pop('session',None)
             write(folder/f'attempt-{time.time_ns()}.json',meta)
         require(checked(a.task,'pending') == (folder,receipt), 'Candidate changed')
         write(folder/'provider.json',meta)
@@ -489,6 +501,8 @@ def main():
             q.add_argument('--base',required=True)
             q.add_argument('--check',nargs=argparse.REMAINDER)
         if fn is submit:
+            q.add_argument('--auth-file',type=Path)
+            q.add_argument('--binary',type=Path)
             choice=q.add_mutually_exclusive_group(required=True)
             choice.add_argument('--reply',type=Path)
             choice.add_argument('--send',choices=PROVIDERS)

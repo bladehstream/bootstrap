@@ -69,9 +69,9 @@ class App(unittest.TestCase):
             with patch('subprocess.run',return_value=result):
                 if marker:
                     with self.assertRaises(ValueError):
-                        c['dispatch']('claude',b'trial',5,meta,schema={"type":"object","properties":{}})
+                        c['dispatch']('claude',b'trial',5,meta,transport=subprocess.run,schema={"type":"object","properties":{}})
                 else:
-                    c['dispatch']('claude',b'trial',5,meta,schema={"type":"object","properties":{}})
+                    c['dispatch']('claude',b'trial',5,meta,transport=subprocess.run,schema={"type":"object","properties":{}})
                     self.assertEqual(meta['session'],'test')
                     self.assertEqual(meta['usage']['input_tokens'],44)
 
